@@ -12,6 +12,15 @@ import {
 	type LogEntry,
 } from '@/server/routers/update-logs';
 
+// parseLogFile() warns about invalid lines through the server logger, whose async pino/file transport
+// opens LOG_FILE (pointed at TEST_LOG_DIR below) from a worker thread. If afterEach has already deleted
+// TEST_LOG_DIR by then, that surfaces as an unhandled ENOENT and fails the run. Use a silent logger instead.
+vi.mock('@/server/helpers/logger', async () => {
+	const { default: pino } = await import('pino');
+	const logger = pino({ level: 'silent' });
+	return { getLogger: () => logger };
+});
+
 // Test environment setup - relies on test-setup.ts and .env.test.local
 const TEST_LOG_DIR = path.join(tmpdir(), 'ratos-test-logs');
 const TEST_LOG_FILE = path.join(TEST_LOG_DIR, 'ratos-update.log');
