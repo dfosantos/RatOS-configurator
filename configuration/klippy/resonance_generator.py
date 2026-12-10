@@ -29,7 +29,8 @@ class VibrationGenerator:
         toolhead = self.printer.lookup_object('toolhead')
         if not isinstance(toolhead, ToolHead):
             raise gcmd.error("Toolhead is not available")
-        X, Y, Z, E = toolhead.get_position()
+        tpos = toolhead.get_position()
+        X, Y, Z = tpos[:3]
         sign = 1.
         freq = self.freq
         # Override maximum acceleration and min cruise ratio 
@@ -56,14 +57,14 @@ class VibrationGenerator:
             t_seg = .25 / freq
             accel = self.accel_per_hz * freq
             max_v = accel * t_seg
-            toolhead.cmd_M204(self.gcode.create_gcode_command(
-                "M204", "M204", {"S": accel}))
+            toolhead.set_max_velocities(None, accel, None, None)
             L = .5 * accel * t_seg**2
-            dX, dY = axis.get_point(L)
+            dX, dY, dZ = axis.get_point(L)
             nX = X + sign * dX
             nY = Y + sign * dY
-            toolhead.move([nX, nY, Z, E], max_v)
-            toolhead.move([X, Y, Z, E], max_v)
+            nZ = Z + sign * dZ
+            toolhead.move([nX, nY, nZ] + tpos[3:], max_v)
+            toolhead.move([X, Y, Z] + tpos[3:], max_v)
             sign = -sign
             run_time_seconds += 2. * t_seg
 
@@ -114,7 +115,10 @@ class ResonanceGenerator:
         if not isinstance(toolhead, ToolHead):
             raise gcmd.error("Toolhead is not available")
 
-        self.generator.prepare_test(gcmd)
+        has_z = [axis.get_dir()[2] for axis in axes]
+        if all(has_z) != any(has_z):
+            raise gcmd.error("Cannot test Z axis together with other axes")
+        self.generator.prepare_test(gcmd, is_z=all(has_z))
 
         gcmd.respond_info(
                 "Generating oscillations at (%.3f, %.3f, %.3f)" % tuple(toolhead.get_position()[:3]))

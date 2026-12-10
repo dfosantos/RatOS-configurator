@@ -77,6 +77,10 @@ class BeaconTrueZeroCorrection:
 												self._handle_connect)
 			self.printer.register_event_handler("homing:home_rails_end",
 												self._handle_homing_move_end)
+			# Klipper's z-via-probe homing path (used when homing to probe:z_virtual_endstop) does not
+			# emit homing:home_rails_end, so also listen for homing:home_axes.
+			self.printer.register_event_handler("homing:home_axes",
+												self._handle_home_axes)
 		else:
 			logging.info(f"{self.name}: beacon is not configured, beacon true zero correction disabled.")
 
@@ -103,6 +107,9 @@ class BeaconTrueZeroCorrection:
 			desc=self.desc_BEACON_TRUE_ZERO_CORRECTION_DIAGNOSTICS)
 
 	def _handle_homing_move_end(self, homing_state, rails):
+		self._handle_home_axes(homing_state)
+
+	def _handle_home_axes(self, homing_state):
 		# Clear the true zero correction offset if the Z axis is homed.
 		# Any existing true zero correction is invalidated when z is re-homed.
 		if 2 in homing_state.get_axes():
@@ -188,8 +195,8 @@ class BeaconTrueZeroCorrection:
 				f.write(f"# Zero XY Position: {zero_xy_position[0]:.3f}, {zero_xy_position[1]:.3f}\n")
 				f.write(f"# Range X: {range_x[0]:.3f} to {range_x[1]:.3f}, Range Y: {range_y[0]:.3f} to {range_y[1]:.3f}\n")
 
-				def cb(_, positions):
-					f.write(','.join(str(p[2]) for p in positions) + '\n')
+				def cb(positions):
+					f.write(','.join(str(p.test_z) for p in positions) + '\n')
 					f.flush()
 					return 'done'
 
@@ -245,7 +252,7 @@ class BeaconTrueZeroCorrection:
 	def _get_nozzle_diameter(self):
 		extruder_name = 'extruder'
 
-		if self.dual_carriage and self.dual_carriage.dc[1].mode.lower() == 'primary':
+		if self.dual_carriage and self.dual_carriage.get_status().get('carriage_1', '').lower() == 'primary':
 			extruder_name = 'extruder1'
 
 		extruder = self.printer.lookup_object(extruder_name)
@@ -405,8 +412,8 @@ class ProbingSession:
 		else:
 			raise ValueError('Internal error: unexpected value for _finalize_result')
 
-	def _probe_finalize(self, _, positions):
-		zvals = [p[2] for p in positions]
+	def _probe_finalize(self, positions):
+		zvals = [p.test_z for p in positions]
 		logging.info(f'{self.tzc.name}: probed z-values: {", ".join(f"{z:.6f}" for z in zvals)}')
 		good = [z for z in zvals if z < self.tzc.z_rejection_threshold and z > self.tzc.low_z_rejection_threshold]
 		self._samples.extend(good)

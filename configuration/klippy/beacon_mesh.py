@@ -1533,20 +1533,20 @@ class CotemporalProbingHelper:
 
 				if contact_force_multi or contact_reference_z is None:
 					contact_cmd = self._get_probe_command(gcmd, ProbeCommandKind.CONTACT_MULTI)
-					def contact_cb(_, positions):
+					def contact_cb(positions):
 						nonlocal contact_z, contact_complete
 						if len(positions) != 1:
 							raise RatOSBeaconMeshError(f"Expected exactly one position from contact probe, got {len(positions)}")
-						contact_z = positions[0][2]
+						contact_z = positions[0].test_z
 						contact_complete = True
 						return "done"
 				else:
 					contact_cmd = self._get_probe_command(gcmd, ProbeCommandKind.CONTACT_SINGLE)
-					def contact_cb(_, positions):
+					def contact_cb(positions):
 						nonlocal contact_z, contact_complete, contact_force_multi
 						if len(positions) != 1:
 							raise RatOSBeaconMeshError(f"Expected exactly one position from contact probe, got {len(positions)}")
-						z = positions[0][2]
+						z = positions[0].test_z
 						dz = abs(z - contact_reference_z)
 						if dz > delta_contact_z_limit:
 							self.gcode.respond_info(f"Single-contact probe z={z:.4f} is not within limit of {delta_contact_z_limit:.4f} from reference z={contact_reference_z:.4f}, retrying with multi-contact")
@@ -1590,11 +1590,12 @@ class CotemporalProbingHelper:
 
 			proximity_cmd = self._get_probe_command(gcmd, ProbeCommandKind.PROXIMITY)
 
-			def proximity_cb(_, positions):
+			def proximity_cb(positions):
 				nonlocal proximity_z
 				if len(positions) != 1:
 					raise RatOSBeaconMeshError(f"Expected exactly one position from proximity probe, got {len(positions)}")
-				proximity_z = positions[0][2]
+				# test_z is the raw toolhead z (bed_z already has beacon's trigger_distance subtracted)
+				proximity_z = positions[0].test_z
 				return "done"
 
 			self._probe_helper.update_probe_points([position], 1)
@@ -1631,11 +1632,11 @@ class CotemporalProbingHelper:
 
 		return contact_z, proximity_z
 
-	def _call_probe_finalize(self, offsets, positions):
+	def _call_probe_finalize(self, positions):
 		if self._probe_finalize is None:
 			raise RatOSBeaconMeshError("_probe_finalize callback is not set")
 
-		return self._probe_finalize(offsets, positions)
+		return self._probe_finalize(positions)
 
 	def _get_probe_command(self, gcmd, kind: ProbeCommandKind):
 		#PROBE PROBE_METHOD=contact PROBE_SPEED=3 LIFT_SPEED=15 SAMPLES=5 SAMPLE_RETRACT_DIST=3 SAMPLES_TOLERANCE=0.005 SAMPLES_TOLERANCE_RETRIES=10 SAMPLES_RESULT=median

@@ -38,8 +38,11 @@ class RatOSDualCarriageExtras:
 		self.ratos = self.printer.lookup_object('ratos')
 		self.gm_ratos = self.printer.lookup_object('gcode_macro RatOS')
 		self.dual_carriage = self.printer.lookup_object("dual_carriage")
-		self.dc_axis_index = self.dual_carriage.axis
-		self.dc_axis_name = {0: 'x', 1: 'y'}[self.dual_carriage.axis]
+		dc_axes = self.dual_carriage.get_axes()
+		if len(dc_axes) != 1:
+			raise self.printer.config_error(f"{self.name}: expected exactly one dual carriage axis, found {len(dc_axes)}.")
+		self.dc_axis_index = dc_axes[0]
+		self.dc_axis_name = 'xyz'[self.dc_axis_index]
 
 		self._register_commands()
 		self._register_command_overrides()
@@ -54,8 +57,11 @@ class RatOSDualCarriageExtras:
 		self.gcode.register_command('RESET_Y_MAX_ADJUSTMENT', self.cmd_RESET_Y_MAX_ADJUSTMENT, desc=self.desc_RESET_Y_MAX_ADJUSTMENT)
 
 	def _register_command_overrides(self):
+		desc_suffix = self.desc_suffix_SET_DUAL_CARRIAGE_LEGACY_COPY_MIRROR
 		if self.auto_align_on_mode_change:
-			self._original_set_dual_carriage_cmd = self._override_command('SET_DUAL_CARRIAGE', self.override_SET_DUAL_CARRIAGE, desc_suffix=self.desc_suffix_SET_DUAL_CARRIAGE)
+			desc_suffix = self.desc_suffix_SET_DUAL_CARRIAGE + ' ' + desc_suffix
+		self._original_set_dual_carriage_cmd = self._override_command('SET_DUAL_CARRIAGE', self.override_SET_DUAL_CARRIAGE, desc_suffix=desc_suffix)
+		if self.auto_align_on_mode_change:
 			logging.info(f"{self.name}: auto_align_on_mode_change is enabled: toolhead will be aligned to kinematic position on {self.dc_axis_name.upper()} axis before changing dual carriage mode to prevent {self.dc_axis_name}-offset drift. Use SKIP_ALIGN=1 with SET_DUAL_CARRIAGE to skip the alignment if needed.")
 		else:
 			logging.info(f"{self.name}: auto_align_on_mode_change is disabled: toolhead will not be automatically aligned to kinematic position before changing dual carriage mode. This may result in {self.dc_axis_name}-offset drift between toolheads. Use auto_align_on_mode_change: True to enable automatic alignment.")
@@ -86,11 +92,40 @@ class RatOSDualCarriageExtras:
 		return original_cmd
 
 	desc_suffix_SET_DUAL_CARRIAGE = "Enhanced by RatOS to first align toolhead to kinematic position, to prevent potential positional drift due to sub-microstep rounding behaviours. Use SKIP_ALIGN=1 to skip the alignment if desired."
+	desc_suffix_SET_DUAL_CARRIAGE_LEGACY_COPY_MIRROR = "MODE=COPY/MIRROR for the dual carriage first makes the primary carriage PRIMARY, as in Klipper v0.12."
 	def override_SET_DUAL_CARRIAGE(self, gcmd):
 		skip_align = gcmd.get('SKIP_ALIGN', '').lower() in ('true', 'yes', '1')
 		if self.auto_align_on_mode_change and not skip_align:
 			self._align_to_kinematic_position(self.dc_axis_name)
+		self._activate_primary_for_copy_or_mirror(gcmd)
 		self._original_set_dual_carriage_cmd(gcmd)
+
+	def _activate_primary_for_copy_or_mirror(self, gcmd):
+		# Klipper v0.12 implicitly made carriage 0 PRIMARY when SET_DUAL_CARRIAGE CARRIAGE=1 MODE=COPY|MIRROR
+		# was issued. Newer Klipper instead requires another carriage to already be PRIMARY, and the RatOS IDEX
+		# macros (eg, CARRIAGE=1 MODE=PRIMARY immediately followed by CARRIAGE=1 MODE=COPY) depend on the old behaviour.
+		mode = gcmd.get('MODE', 'PRIMARY').upper()
+		if mode not in ('COPY', 'MIRROR'):
+			return
+		dc = self.dual_carriage
+		dual_dc = dc.dual_rails[0]
+		carriage_str = gcmd.get('CARRIAGE', None)
+		if carriage_str is None:
+			return
+		if carriage_str in dc.dc_rails:
+			target_dc = dc.dc_rails[carriage_str]
+		elif carriage_str.strip() == '1':
+			target_dc = dual_dc
+		else:
+			return
+		if target_dc is not dual_dc:
+			return
+		toolhead = self.printer.lookup_object('toolhead')
+		curtime = self.printer.get_reactor().monotonic()
+		if self.dc_axis_name not in toolhead.get_kinematics().get_status(curtime)['homed_axes']:
+			# Let the original command report the homing error without changing any carriage state.
+			return
+		dc.activate_dc_mode(dc.primary_rails[0], 'PRIMARY')
 
 	def _align_to_kinematic_position(self, axis_name):
 		"""

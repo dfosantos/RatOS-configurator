@@ -14,12 +14,14 @@
 #
 # This file may be distributed under the terms of the GNU GPLv3 license.
 
-from collections.abc import Mapping
 import copy
 
-class ImmutablePrinterConfigStatusWrapper(Mapping):
+# A dict subclass (rather than a Mapping) so that webhooks can diff (res.copy())
+# and JSON-encode the status like any other get_status() result.
+class ImmutablePrinterConfigStatusWrapper(dict):
 
 	def __init__(self, config):
+		super().__init__()
 		self.name = config.get_name()
 		self._printer = config.get_printer()
 		self._printer.register_event_handler("klippy:connect",
@@ -29,9 +31,10 @@ class ImmutablePrinterConfigStatusWrapper(Mapping):
 	def _handle_connect(self):
 		pconfig = self._printer.lookup_object('configfile')
 		eventtime = self._printer.get_reactor().monotonic()
-		self._immutable_status = copy.deepcopy(pconfig.get_status(eventtime))
-		self._immutable_status.pop('save_config_pending', None)
-		self._immutable_status.pop('save_config_pending_items', None)
+		status = copy.deepcopy(pconfig.get_status(eventtime))
+		status.pop('save_config_pending', None)
+		status.pop('save_config_pending_items', None)
+		dict.update(self, status)
 		self._initialized = True
 	
 	def get_status(self, eventtime=None):
@@ -49,32 +52,14 @@ class ImmutablePrinterConfigStatusWrapper(Mapping):
 	def __copy__(self):
 		return self
 	
-	def __getitem__(self, key):
-		return self._immutable_status[key]
-
-	def __contains__(self, key):
-		return key in self._immutable_status
-
-	def __iter__(self):
-		return iter(self._immutable_status)
-
-	def __len__(self):
-		return len(self._immutable_status)
-	
 	def __repr__(self):
-		return f"{self.__class__.__name__}({self._immutable_status!r})"
-	
-	def get(self, key, default=None):
-		return self._immutable_status.get(key, default)
+		return f"{self.__class__.__name__}({dict.__repr__(self)})"
 
-	def keys(self):
-		return self._immutable_status.keys()
+	def _readonly(self, *args, **kwargs):
+		raise TypeError(f"{self.__class__.__name__} is immutable")
 
-	def values(self):
-		return self._immutable_status.values()
-
-	def items(self):
-		return self._immutable_status.items()
+	__setitem__ = __delitem__ = __ior__ = _readonly
+	clear = pop = popitem = setdefault = update = _readonly
 
 def load_config(config):
 	return ImmutablePrinterConfigStatusWrapper(config)

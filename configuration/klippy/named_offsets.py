@@ -97,7 +97,7 @@ class NamedOffsetManager:
 		self.ratos = None
 		self.gcode = self.printer.lookup_object('gcode')
 		
-		# collections.namedtuple('Coord', ('x', 'y', 'z', 'e'))
+		# gcode.Coord: tuple subclass with x, y, z, e properties, constructed from a single tuple/list
 		# Use for macro-friendly status items that will behave the same as
 		# for example `printer.gcode_move.gcode_position.z`
 		self.Coord = self.gcode.Coord
@@ -122,7 +122,7 @@ class NamedOffsetManager:
 		self.gcode_move = self.printer.lookup_object('gcode_move')
 		self.next_transform = self.gcode_move.set_move_transform(self, force=True)
 
-	def _handle_motor_off(self, print_time):
+	def _handle_motor_off(self, print_time=None):
 		self.reset_on_event('motor_off')
 
 	def _override_command(self, cmd_name, new_cmd, *, when_not_ready:bool=False):
@@ -364,8 +364,8 @@ class NamedOffsetManager:
 	# status
 	######
 	def _update_status(self):
-		status = {name: self.Coord(*self.offsets.get(name, ZERO_OFFSET)) for name in OFFSETS.keys()}
-		status[COMBINED_OFFSET_KEY] = self.Coord(*self.combined_offset)
+		status = {name: self.Coord(self.offsets.get(name, ZERO_OFFSET)) for name in OFFSETS.keys()}
+		status[COMBINED_OFFSET_KEY] = self.Coord(self.combined_offset)
 		self.status = status
 
 	def get_status(self, eventtime=None):
